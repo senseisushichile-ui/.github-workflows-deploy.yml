@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mochi Fall - Auto Play</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body {
+      background: linear-gradient(180deg, #1b1138 0%, #3d216d 60%, #190d2e 100%);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #hud {
+      width: 360px;
+      max-width: 92vw;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      background: rgba(255, 255, 255, 0.14);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.2s ease;
+    }
+    button:active { transform: scale(0.95); }
+    #toggleBot { background: #00e5ff; color: #0b1622; }
+    #toggleBot.off { background: #ff5252; color: #fff; }
+    #restartBtn { background: #ffd54f; color: #211500; }
+    canvas {
+      border-radius: 20px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      background: radial-gradient(circle at 50% 30%, #4c2c85 0%, #180e2c 100%);
+      max-width: 92vw;
+      height: auto;
+      touch-action: none;
+    }
+    #hint {
+      margin-top: 10px;
+      font-size: 12px;
+      opacity: 0.78;
+      text-align: center;
+      max-width: 360px;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="badge">Nivel: <span id="level">1</span></div>
+    <div class="badge">Puntos: <span id="score">0</span></div>
+    <button id="toggleBot">Auto: ON</button>
+    <button id="restartBtn">Reiniciar</button>
+  </div>
+
+  <canvas id="game" width="360" height="600"></canvas>
+  <div id="hint">Auto: ON gira la torre solo. Cambia a OFF para jugar con ← → o arrastrando.</div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const levelEl = document.getElementById("level");
+    const toggleBotBtn = document.getElementById("toggleBot");
+    const restartBtn = document.getElementById("restartBtn");
+
+    let autoPlay = true;
+    let score = 0;
+    let level = 1;
+    let towerAngle = 0;
+    let cameraY = 0;
+    let rings = [];
+    let keys = { left: false, right: false };
+    let dragging = false;
+    let lastX = 0;
+
+    const BALL_Y_SCREEN = 210;
+    const RING_SPACING = 95;
+    const RING_RADIUS = 115;
+    const GAP_SIZE = Math.PI * 0.42;
+
+    const ball = { y: 0, vy: 0, radius: 15, color: "#ffca28" };
+
+    function generateRings() {
+      rings = [];
+      const total = 18 + level * 2;
+      for (let i = 1; i <= total; i++) {
+        const gapAngle = (i * 1.15 + Math.random() * 0.9) % (Math.PI * 2);
+        const dangerOffset = Math.PI * (0.7 + Math.random() * 0.5);
+        rings.push({
+          y: i * RING_SPACING,
+          gapAngle,
+          dangerAngle: (gapAngle + dangerOffset) % (Math.PI * 2),
+          dangerSize: Math.PI * 0.28,
+          passed: false,
+          isGoal: i === total
+        });
+      }
+    }
+
+    function resetGame(nextLevel = false) {
+      if (nextLevel) level += 1;
+      else { level = 1; score = 0; }
+      towerAngle = 0;
+      ball.y = 0;
+      ball.vy = 0;
+      cameraY = 0;
+      levelEl.textContent = level;
+      scoreEl.textContent = score;
+      generateRings();
+    }
+
+    function normalizeAngle(a) {
+      return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
+
+    function angleInArc(angle, start, size) {
+      const a = normalizeAngle(angle);
+      const s = normalizeAngle(start);
+      const end = normalizeAngle(s + size);
+      return s < end ? (a >= s && a <= end) : (a >= s || a <= end);
+    }
+
+    function getNextRing() {
+      return rings.find(r => !r.passed);
+    }
+
+    function updateBot() {
+      const next = getNextRing();
+      if (!next || next.isGoal) return;
+      const targetTowerAngle = normalizeAngle(Math.PI / 2 - (next.gapAngle + GAP_SIZE / 2));
+      let diff = targetTowerAngle - normalizeAngle(towerAngle);
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      towerAngle += diff * 0.14;
+    }
+
+    function update() {
+      if (autoPlay) updateBot();
+      else {
+        if (keys.left) towerAngle -= 0.065;
+        if (keys.right) towerAngle += 0.065;
+      }
+
+      ball.vy += 0.42;
+      ball.y += ball.vy;
+
+      for (const r of rings) {
+        if (r.passed) continue;
+        const ballBottom = ball.y + ball.radius;
+        if (ballBottom >= r.y - 6 && ballBottom <= r.y + 18 && ball.vy > 0) {
+          if (r.isGoal) { score += 50; resetGame(true); return; }
+          const localAngle = normalizeAngle(Math.PI / 2 - towerAngle);
+          const inGap = angleInArc(localAngle, r.gapAngle, GAP_SIZE);
+          const inDanger = angleInArc(localAngle, r.dangerAngle, r.dangerSize);
+
+          if (inGap) {
+            r.passed = true;
+            score += 10;
+            scoreEl.textContent = score;
+          } else if (inDanger && !autoPlay) {
+            resetGame(false);
+            return;
+          } else {
+            ball.y = r.y - ball.radius - 6;
+            ball.vy = -8.2;
+          }
+        }
+      }
+      cameraY += (ball.y - cameraY) * 0.12;
+    }
+
+    function drawTowerPillar() {
+      const grad = ctx.createLinearGradient(150, 0, 210, 0);
+      grad.addColorStop(0, "#1c1230");
+      grad.addColorStop(0.5, "#3d2d63");
+      grad.addColorStop(1, "#120a21");
+      ctx.fillStyle = grad;
+      ctx.fillRect(154, 0, 52, canvas.height);
+    }
+
+    function drawRing(r) {
+      const screenY = BALL_Y_SCREEN + (r.y - cameraY);
+      if (screenY < -60 || screenY > canvas.height + 60) return;
+
+      const cx = canvas.width / 2;
+      const rx = RING_RADIUS;
+      const ry = 32;
+      const steps = 48;
+
+      for (let i = 0; i < steps; i++) {
+        const a0 = (i / steps) * Math.PI * 2;
+        const a1 = ((i + 1.15) / steps) * Math.PI * 2;
+        const local = normalizeAngle(a0);
+
+        if (!r.isGoal && angleInArc(local, r.gapAngle, GAP_SIZE)) continue;
+
+        const isDanger = !r.isGoal && angleInArc(local, r.dangerAngle, r.dangerSize);
+        const start = a0 + towerAngle;
+        const end = a1 + towerAngle;
+
+        ctx.beginPath();
+        ctx.ellipse(cx, screenY, rx, ry, 0, start, end);
+        ctx.lineWidth = 22;
+        if (r.isGoal) ctx.strokeStyle = "#69f0ae";
+        else if (isDanger) ctx.strokeStyle = "#ff5252";
+        else ctx.strokeStyle = Math.sin(start) > 0 ? "#00bcd4" : "#007c91";
+        ctx.stroke();
+      }
+    }
+
+    function drawBall() {
+      const screenY = BALL_Y_SCREEN + (ball.y - cameraY);
+      const cx = canvas.width / 2;
+      ctx.beginPath();
+      ctx.arc(cx, screenY, ball.radius, 0, Math.PI * 2);
+      ctx.fillStyle = ball.color;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, screenY - 3, ball.radius, Math.PI, 0);
+      ctx.fillStyle = "#2962ff";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx, screenY + 3, 7, 5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, screenY + 3, 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#1b1138";
+      ctx.fill();
+    }
+
+    function loop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawTowerPillar();
+      for (let i = rings.length - 1; i >= 0; i--) drawRing(rings[i]);
+      drawBall();
+      update();
+      requestAnimationFrame(loop);
+    }
+
+    toggleBotBtn.addEventListener("click", () => {
+      autoPlay = !autoPlay;
+      toggleBotBtn.textContent = autoPlay ? "Auto: ON" : "Auto: OFF";
+      toggleBotBtn.classList.toggle("off", !autoPlay);
+    });
+    restartBtn.addEventListener("click", () => resetGame(false));
+    window.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft") keys.left = true;
+      if (e.key === "ArrowRight") keys.right = true;
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "ArrowLeft") keys.left = false;
+      if (e.key === "ArrowRight") keys.right = false;
+    });
+    canvas.addEventListener("pointerdown", e => { dragging = true; lastX = e.clientX; });
+    window.addEventListener("pointermove", e => {
+      if (!dragging || autoPlay) return;
+      towerAngle += (e.clientX - lastX) * 0.012;
+      lastX = e.clientX;
+    });
+    window.addEventListener("pointerup", () => { dragging = false; });
+
+    resetGame(false);
+    loop();
+  </script>
+</body>
+</html>
